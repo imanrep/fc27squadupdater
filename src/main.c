@@ -431,6 +431,28 @@ static bool load_file(const char *path, uint8_t **out, size_t *out_size) {
   return true;
 }
 
+static bool is_version_marker(const char *name) {
+  return strncmp(name, "Squads", 6) == 0 && strchr(name, '.') == NULL;
+}
+
+static void clear_version_markers(void) {
+  DIR *directory = opendir(STATE_DIR);
+  if (!directory)
+    return;
+
+  struct dirent *entry;
+  while ((entry = readdir(directory)) != NULL) {
+    if (!is_version_marker(entry->d_name))
+      continue;
+
+    char marker[1024];
+    snprintf(marker, sizeof(marker), "%s/%s", STATE_DIR, entry->d_name);
+    if (unlink(marker) != 0 && errno != ENOENT)
+      log_message("Couldn't remove old version marker %s errno=%d", marker, errno);
+  }
+  closedir(directory);
+}
+
 static void read_current_version(char *version, size_t version_size) {
   version[0] = '\0';
   DIR *directory = opendir(STATE_DIR);
@@ -438,10 +460,9 @@ static void read_current_version(char *version, size_t version_size) {
     return;
   struct dirent *entry;
   while ((entry = readdir(directory)) != NULL) {
-    if (strncmp(entry->d_name, "Squads", 6) == 0 &&
-        strchr(entry->d_name, '.') == NULL) {
+    if (is_version_marker(entry->d_name) &&
+        strcmp(entry->d_name, version) > 0) {
       snprintf(version, version_size, "%s", entry->d_name);
-      break;
     }
   }
   closedir(directory);
@@ -830,6 +851,7 @@ static void run_squad_update(pid_t game_pid) {
   }
 
   if (pending_version[0]) {
+    clear_version_markers();
     char marker[1024];
     snprintf(marker, sizeof(marker), "%s/%s", STATE_DIR, pending_version);
     int marker_fd = open(marker, O_CREAT | O_WRONLY | O_TRUNC, 0644);
