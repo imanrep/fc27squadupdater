@@ -3,7 +3,7 @@ ifeq ($(wildcard $(PS5_PAYLOAD_SDK)/target/include),)
 PS5_PAYLOAD_SDK := $(CURDIR)/vendor/ps5-payload-sdk-release/ps5-payload-sdk
 endif
 LLVM_BIN ?= /opt/homebrew/opt/llvm@17/bin
-VERSION ?= 1.0
+VERSION ?= 1.1.0
 export LLVM_CONFIG := $(LLVM_BIN)/llvm-config
 PS5_CC := $(PS5_PAYLOAD_SDK)/bin/prospero-clang
 

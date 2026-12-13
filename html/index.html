@@ -489,8 +489,14 @@
         forceButton.hidden = true;
         let currentVersion = '';
         try {currentVersion = (await fetch('/api/version').then(response => response.text())).trim();} catch (error) { }
+        let mod = '';
+        try {
+          const response = await fetch('/api/mod', {cache: 'no-store'});
+          if (response.ok) mod = (await response.text()).trim();
+        } catch (error) { }
+        const modQuery = mod ? 'mod=' + encodeURIComponent(mod) : '';
         setProgress(5, t('checking'));
-        const check = await fetch(MIDDLEWARE + '/v1/squads/check', {
+        const check = await fetch(MIDDLEWARE + '/v1/squads/check' + (modQuery && '?' + modQuery), {
           headers: {'X-FC27-Version': currentVersion},
           cache: 'no-store',
         }).then(response => response.json());
@@ -506,7 +512,7 @@
         }
 
         setProgress(10, t('downloading'));
-        const download = await fetch(MIDDLEWARE + '/v1/squads/download?nonce=' + Date.now(), {cache: 'no-store'});
+        const download = await fetch(MIDDLEWARE + '/v1/squads/download?nonce=' + Date.now() + (modQuery && '&' + modQuery), {cache: 'no-store'});
         if (!download.ok) throw new Error(t('squad_download_failed'));
         const version = download.headers.get('X-FC27-Version') || '';
         const downloadedSquads = await readWithProgress(download, 10, 45, t('downloading'));

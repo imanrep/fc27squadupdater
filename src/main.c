@@ -30,6 +30,11 @@
 #define KINFO_TDNAME_OFFSET 447
 #define SCE_SYSTEM_SERVICE_PARAM_ID_LANG 1
 #define SQUAD_SAVE_PREFIX "sdimg_Squads20"
+#define SANDBOX_ROOT "/mnt/sandbox"
+#define INDONESIA_MARKER "indonesia_patch.txt"
+#define INDONESIA_V010_FILE \
+  "Data/Ps5/superbundlelayout/installpackage_00/cas_28.cas"
+#define INDONESIA_V010_SIZE 383396679LL
 #define EXPORT_ROOT "/data/fc27squadupdater"
 #define EXPORT_MOUNT_POINT EXPORT_ROOT "/mount"
 #define EXPORT_INPUT_DIR EXPORT_ROOT "/input"
@@ -91,6 +96,7 @@ static volatile sig_atomic_t no_update_flag;
 static char update_status[96] = "Waiting for update";
 static char current_version[64] = "";
 static char pending_version[64] = "";
+static char active_mod[16] = "";
 
 static void show_popup(const char *message);
 
@@ -468,6 +474,48 @@ static void read_current_version(char *version, size_t version_size) {
   closedir(directory);
 }
 
+static bool is_indonesia_version(const char *version) {
+  return strlen(version) == 20 && strncmp(version, "Squads", 6) == 0 &&
+         version[14] == '1';
+}
+
+static bool indonesia_patch_installed(void) {
+  bool game_seen = false;
+  bool found = false;
+  DIR *directory = opendir(SANDBOX_ROOT);
+  if (directory) {
+    struct dirent *entry;
+    while (!found && (entry = readdir(directory)) != NULL) {
+      if (strncmp(entry->d_name, TARGET_TITLE_ID "_", strlen(TARGET_TITLE_ID) + 1) != 0)
+        continue;
+
+      char path[1024];
+      struct stat status;
+      snprintf(path, sizeof(path), "%s/%s/app0/eboot.bin", SANDBOX_ROOT, entry->d_name);
+      if (stat(path, &status) != 0)
+        continue;
+      game_seen = true;
+
+      snprintf(path, sizeof(path), "%s/%s/app0/%s", SANDBOX_ROOT, entry->d_name,
+               INDONESIA_MARKER);
+      if (stat(path, &status) == 0)
+        found = true;
+
+      snprintf(path, sizeof(path), "%s/%s/app0/%s", SANDBOX_ROOT, entry->d_name,
+               INDONESIA_V010_FILE);
+      if (stat(path, &status) == 0 && status.st_size == INDONESIA_V010_SIZE)
+        found = true;
+    }
+    closedir(directory);
+  }
+  // Game files not readable: keep the kind of squad that is installed now.
+  if (!game_seen)
+    found = is_indonesia_version(current_version);
+  log_message("Indonesia patch: %s (game files %s)", found ? "yes" : "no",
+              game_seen ? "checked" : "not readable");
+  return found;
+}
+
 static bool read_mount_data(uint8_t **out, size_t *out_size) {
   char path[1024];
   snprintf(path, sizeof(path), "%s/DATA", EXPORT_MOUNT_POINT);
@@ -676,6 +724,9 @@ static enum MHD_Result local_ui_request(void *cls, struct MHD_Connection *connec
   } else if (strcmp(url, "/api/version") == 0) {
     body = current_version;
     body_size = strlen(current_version);
+  } else if (strcmp(url, "/api/mod") == 0) {
+    body = active_mod;
+    body_size = strlen(active_mod);
   } else if (strcmp(url, "/api/status") == 0) {
     body = update_status;
     body_size = strlen(update_status);
@@ -793,6 +844,9 @@ static void run_squad_update(pid_t game_pid) {
     return;
   }
   log_message("Saved unpatched DATA to %s", unpatched_data_path);
+
+  snprintf(active_mod, sizeof(active_mod), "%s",
+           indonesia_patch_installed() ? "indonesia" : "");
 
   log_message("Opening updater page");
   if (sceSystemServiceLaunchWebBrowser("http://127.0.0.1:16172/") != 0)

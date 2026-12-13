@@ -8,7 +8,9 @@ import urllib.request
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
+
+import indonesia
 
 BASE_URL = "https://eafc27.content.easports.com/fc/fltOnlineAssets/27A3C9F1-6B2E-4D7A-8C1F-2E9B5A4D6C7E/2027/"
 ROSTER_URL = BASE_URL + "fc/fclive/genxtitle/rosterupdate.xml"
@@ -16,6 +18,8 @@ CACHE_DIR = Path(os.getenv("FC27_CACHE_DIR", "/opt/middleware/cache"))
 STATIC_DIR = Path(__file__).parent
 MAX_DATA_SIZE = 256 * 1024 * 1024
 LOCK = threading.Lock()
+
+INDONESIA_ENABLED = os.getenv("FC27_INDONESIA", "on") != "off"
 FCBCHUNKS = b"\x46\x42\x43\x48\x55\x4E\x4B\x53\x01\x00"
 BNRY = (
     b"\x42\x4E\x52\x59\x00\x00\x00\x02\x4C\x54\x4C\x45\x01\x01\x03\x00"
@@ -115,19 +119,36 @@ def latest_squad_info():
     return "Squads" + date.group(1) + "000000", location
 
 
-def latest_squad():
+def store(destination, data):
+    with tempfile.NamedTemporaryFile(dir=CACHE_DIR, delete=False) as temp:
+        temp.write(data)
+        temp.flush()
+        os.fsync(temp.fileno())
+    os.replace(temp.name, destination)
+
+
+def indonesia_version(version, pack):
+    return version[:-6] + "1%05d" % pack["revision"]
+
+
+def latest_squad(mod=False):
+    """Returns (version, path of the database); with mod, the EA squad plus the Indonesian leagues."""
     with LOCK:
         version, location = latest_squad_info()
         destination = CACHE_DIR / (version + ".raw")
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
         if not destination.exists():
-            decoded = decode_pack(fetch(BASE_URL + location))
-            with tempfile.NamedTemporaryFile(dir=CACHE_DIR, delete=False) as temp:
-                temp.write(decoded)
-                temp.flush()
-                os.fsync(temp.fileno())
-                os.replace(temp.name, destination)
-        return version, wrap_squads(destination.read_bytes(), version)
+            store(destination, decode_pack(fetch(BASE_URL + location)))
+        if not mod:
+            return version, destination
+        pack = indonesia.load_pack()
+        version = indonesia_version(version, pack)
+        merged = CACHE_DIR / (version + ".raw")
+        if not merged.exists():
+            store(merged, indonesia.merge(destination.read_bytes(), pack))
+        return version, merged
+
+
 class Handler(BaseHTTPRequestHandler):
     def send_bytes(self, status, body, content_type="application/json", version=""):
         self.send_response(status)
@@ -161,11 +182,15 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             current = self.headers.get("X-FC27-Version", "")
+            mod = INDONESIA_ENABLED and parse_qs(urlparse(self.path).query).get("mod") == ["indonesia"]
             if path == "/v1/squads/check":
-                version, _ = latest_squad_info()
+                version = indonesia_version(latest_squad_info()[0], indonesia.load_pack()) if mod else latest_squad_info()[0]
                 self.send_bytes(HTTPStatus.OK, json.dumps({"version": version, "update": current != version}).encode(), version=version)
                 return
-            version, squads = latest_squad()
+
+            # If the merge fails remove the Indo clubs.
+            version, database = latest_squad(mod)
+            squads = wrap_squads(database.read_bytes(), version)
             self.send_bytes(HTTPStatus.OK, squads, "application/octet-stream", version)
         except Exception as error:
             self.send_bytes(HTTPStatus.BAD_GATEWAY, json.dumps({"error": str(error)}).encode())
