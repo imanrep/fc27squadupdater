@@ -23,7 +23,9 @@ source image only after full success.
 
 ## Requirements
 
- - A jailbroken PS5 with payload execution. (tested on 10.01)
+ - A jailbroken PS5 with payload execution.
+ - Firmware: whatever the PS5 Payload SDK you build against supports. Built
+   from current SDK source that is up to 14.42. Tested on hardware on 10.01.
 
 
 ## Build
@@ -42,8 +44,31 @@ The result is `fc27-squad-updater.elf`.
 
 The Makefile uses `/opt/ps5-payload-sdk` when present. Otherwise it uses the
 same prebuilt PS5 Payload SDK release layout used by Garlic SaveMgr. On macOS,
-`LLVM_BIN` points to Homebrew LLVM 17. Set a release version with
-`make VERSION=1.82b`.
+`LLVM_BIN` defaults to Homebrew LLVM 17 when installed; elsewhere set
+`LLVM_CONFIG` if `llvm-config` is not on your `PATH`. Set a release version
+with `make VERSION=1.82b`.
+
+### SDK from source (needed for new firmware such as 14.42)
+
+Prebuilt SDK releases can lag behind new firmware. To get the latest kernel
+offsets, build the SDK and libmicrohttpd yourself (Linux / WSL, clang + lld):
+
+```sh
+export LLVM_CONFIG=/usr/lib/llvm-21/bin/llvm-config   # if not on PATH
+export PS5_PAYLOAD_SDK=$HOME/ps5-payload-sdk
+
+git clone https://github.com/ps5-payload-dev/sdk && cd sdk
+make DESTDIR=$PS5_PAYLOAD_SDK install && cd ..
+
+wget https://ftp.gnu.org/gnu/libmicrohttpd/libmicrohttpd-1.0.1.tar.gz
+tar xf libmicrohttpd-1.0.1.tar.gz && cd libmicrohttpd-1.0.1
+source $PS5_PAYLOAD_SDK/toolchain/prospero.sh
+./configure --prefix="$PREFIX" --host=x86_64-pc-freebsd --enable-static \
+            --disable-shared --disable-doc --disable-curl --disable-examples
+make && make install && cd ..
+
+make PS5_PAYLOAD_SDK=$PS5_PAYLOAD_SDK
+```
 
 ```
 nc <PS5 IP ADDRESS> <PS5 IP PORT> < fc27-squad-updater.elf
@@ -92,3 +117,22 @@ https://your-domain.example, then rebuild.
 [john-tornblom](https://github.com/john-tornblom) — [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk/) and [elfldr](https://github.com/ps5-payload-dev/elfldr)
 [earthonion](https://github.com/earthonion) — [Garlic Save Manager](https://github.com/earthonion/garlic-savemgr)
 [xAranaktu](https://github.com/xAranaktu/FIFASquadFileDownloader) — [FIFA Squad File Downloader](https://github.com/xAranaktu/FIFASquadFileDownloader)
+
+## License
+
+Copyright (C) 2026-2027 imanrep.
+
+Licensed under the [GNU General Public License v3.0 or later](LICENSE).
+
+In short: you may use, modify and redistribute this, **but** if you distribute
+a build (modified or not) you must
+
+ - publish the complete corresponding source code under the same license,
+ - keep the copyright notices and the credits above intact, and
+ - state clearly that you changed it.
+
+Additional term under GPLv3 section 7(b): modified versions must preserve the
+author attributions in this README and in the payload's web UI.
+
+Shipping a renamed binary with the credits stripped and no source is a license
+violation.

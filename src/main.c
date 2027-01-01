@@ -1,3 +1,21 @@
+/*
+ * FC27 Squad Updater - PS5 payload
+ * Copyright (C) 2026-2027 imanrep <https://github.com/imanrep/fc27squadupdater>
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
 #include <errno.h>
 #include <dirent.h>
 #include <fcntl.h>
@@ -93,6 +111,7 @@ static struct MHD_Daemon *local_ui_server;
 static volatile sig_atomic_t save_ready;
 static volatile sig_atomic_t save_ok_flag;
 static volatile sig_atomic_t no_update_flag;
+static volatile sig_atomic_t upload_started;
 static char update_status[96] = "Waiting for update";
 static char current_version[64] = "";
 static char pending_version[64] = "";
@@ -365,23 +384,38 @@ static bool find_squad_save(const char *save_directory, char save_path[1024]) {
   if (!directory)
     return false;
 
+  // The game can keep several squad saves. Take the most recently modified
+  // one and log them all, so a log shows which file was patched.
   bool found = false;
+  unsigned candidates = 0;
+  time_t newest = 0;
   struct dirent *entry;
   while ((entry = readdir(directory)) != NULL) {
     if (strncmp(entry->d_name, SQUAD_SAVE_PREFIX, strlen(SQUAD_SAVE_PREFIX)) != 0)
       continue;
 
-    int written = snprintf(save_path, 1024, "%s/%s", save_directory, entry->d_name);
-    if (written < 0 || written >= 1024)
+    char candidate[1024];
+    int written = snprintf(candidate, sizeof(candidate), "%s/%s", save_directory,
+                           entry->d_name);
+    if (written < 0 || (size_t)written >= sizeof(candidate))
       continue;
     struct stat status;
-    if (stat(save_path, &status) == 0 && S_ISREG(status.st_mode)) {
+    if (stat(candidate, &status) != 0 || !S_ISREG(status.st_mode))
+      continue;
+
+    ++candidates;
+    log_message("Squad save candidate: %s size=%lld mtime=%lld", entry->d_name,
+                (long long)status.st_size, (long long)status.st_mtime);
+    if (!found || status.st_mtime > newest) {
+      newest = status.st_mtime;
+      memcpy(save_path, candidate, (size_t)written + 1);
       found = true;
-      break;
     }
   }
 
   closedir(directory);
+  if (found)
+    log_message("Using squad save %s (%u found)", save_path, candidates);
   return found;
 }
 
@@ -619,6 +653,7 @@ static enum MHD_Result local_ui_request(void *cls, struct MHD_Connection *connec
         return MHD_NO;
       char data_path[1024];
       snprintf(data_path, sizeof(data_path), "%s/DATA", EXPORT_MOUNT_POINT);
+      upload_started = 1;
       ctx->fd = open(data_path, O_TRUNC | O_WRONLY);
       ctx->failed = ctx->fd < 0;
       if (ctx->failed)
@@ -817,6 +852,7 @@ static void run_squad_update(pid_t game_pid) {
   save_ready = 0;
   save_ok_flag = 0;
   no_update_flag = 0;
+  upload_started = 0;
 
   log_message("Mounting squad save");
   char local_save_path[1024];
@@ -880,6 +916,15 @@ static void run_squad_update(pid_t game_pid) {
     (void)unlink(local_save_path);
     if (stop_requested) {
       log_message("Update aborted by shutdown");
+      return;
+    }
+    if (!upload_started) {
+      // Nothing was written: the page was closed, the game exited or the wait
+      // timed out (e.g. "Already updated" dismissed). The save is untouched,
+      // so this is not a failure.
+      log_message("No update applied, squad save left unchanged");
+      snprintf(update_status, sizeof(update_status), "%s",
+               tr("No update applied", "Tidak ada pembaruan"));
       return;
     }
     snprintf(update_status, sizeof(update_status), "%s",
